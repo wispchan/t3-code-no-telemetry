@@ -65,7 +65,28 @@
 
 ---
 
-## 二、Arch / CachyOS（AUR 方式）安装使用
+## 二、Arch / CachyOS 安装使用
+
+### 方式一：使用 GitHub Actions 预编译 pacman 源（推荐，免本地编译，`x86_64`）
+
+每次新版本合并进 `dev` 并同步到 `master` 后，[`.github/workflows/build-arch-pkg.yml`](.github/workflows/build-arch-pkg.yml) 会自动在 `archlinux:base-devel` 容器内使用 `master` 分支的 `PKGBUILD` 从源码编译、运行去遥测 `check()` 扫描、生成 GitHub Build Provenance 溯源证明，并将 `.pkg.tar.zst` 发布到对应版本 Release 以及固定标签 `pacman-repo`。
+
+在 `/etc/pacman.conf` 末尾添加以下软件源配置（一次性配置，之后随 `pacman -Syu` / `paru -Syu` 自动升级）：
+
+```bash
+sudo tee -a /etc/pacman.conf >/dev/null <<'EOF'
+
+[t3-code-no-telemetry-x86_64]
+SigLevel = Never
+Server = https://github.com/LYB926/t3-code-no-telemetry/releases/download/pacman-repo
+EOF
+
+sudo pacman -Syu t3-code-no-telemetry
+```
+
+> 预编译包没有 GPG 签名（因此仓库段需要 `SigLevel = Never`），但附带 GitHub 构建溯源证明；如需独立校验，可从 [Releases](https://github.com/LYB926/t3-code-no-telemetry/releases) 下载对应版本的 `.pkg.tar.zst` 并执行 `gh attestation verify t3-code-no-telemetry-*.pkg.tar.zst --repo LYB926/t3-code-no-telemetry`，或使用下方方式二自行本地编译。
+
+### 方式二：本地从源码编译（AUR 配方，`x86_64` / `aarch64`）
 
 目前尚未发布到 `aur.archlinux.org`，可直接克隆本仓库的 **`master` 分支**（里面只包含平铺的 `PKGBUILD`、`.SRCINFO`、两份 `.patch`、`LICENSE` 和 `.gitignore`，与正式 AUR 仓库结构完全一致）并运行 `makepkg` 编译安装：
 
@@ -184,7 +205,7 @@ cd t3-code-no-telemetry
 - **`dev`（默认分支）**：存放完整工具源码、单元测试、GitHub Actions 工作流和 `aur/` 目录。
 - **`master`（独立扁平分支）**：只保留 AUR 所需的 6 个根目录文件，零子目录，直接面向 `makepkg` 和未来的 AUR 推送。
 - **自动更新巡检**：[`.github/workflows/update-check.yml`](.github/workflows/update-check.yml) 每天定时检查上游 `pingdotgg/t3code` 的最新正式 Release。如果发现新版本且补丁与全源码扫描全部通过，会自动向 `dev` 提 PR 供人工审核；如果上游改了代码结构导致补丁失效或扫出新残留，会自动开 Issue 提醒修复。
-- **自动同步与配方发版**：PR 合并进 `dev` 后，[`.github/workflows/sync-master.yml`](.github/workflows/sync-master.yml) 会自动把 `aur/` 同步到 `master`，并在 GitHub Releases 发布一份轻量源码配方包（不分发预编译二进制，方便任何人直接审计补丁并自行编译）。
+- **自动同步与发版**：PR 合并进 `dev` 后，[`.github/workflows/sync-master.yml`](.github/workflows/sync-master.yml) 会自动把 `aur/` 同步到 `master` 并发布对应版本的源码配方 GitHub Release；随后自动调用 [`.github/workflows/build-arch-pkg.yml`](.github/workflows/build-arch-pkg.yml) 在 `archlinux:base-devel` 容器中构建带溯源证明的 `x86_64` `.pkg.tar.zst`，同时挂载到版本 Release 与滚动更新的 `pacman-repo` Release。
 - **只维护最新稳定版**：`patcher.py` 只紧跟当前最新正式版，不堆积历史版本的兼容分支；老版本需要重编时直接从对应的 GitHub Release 获取冻结的 `PKGBUILD` 和 `.patch` 即可。
 
 ### 提前检查上游 Nightly 与手动导出 AUR 目录（`export-aur`）

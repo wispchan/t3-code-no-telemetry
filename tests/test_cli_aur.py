@@ -25,6 +25,7 @@ AUR_PKGBUILD = AUR_DIR / "PKGBUILD"
 AUR_SRCINFO = AUR_DIR / ".SRCINFO"
 WORKFLOW_UPDATE = REPO_ROOT / ".github" / "workflows" / "update-check.yml"
 WORKFLOW_SYNC = REPO_ROOT / ".github" / "workflows" / "sync-master.yml"
+WORKFLOW_BUILD = REPO_ROOT / ".github" / "workflows" / "build-arch-pkg.yml"
 
 
 def _write_mock_upstream_tree(root: Path, *, vp_version: str | None = "1.8.0") -> None:
@@ -397,12 +398,17 @@ class TestCliAndAur(unittest.TestCase):
         # Verify GitHub Actions workflows exist and reference expected branches/files.
         update_yml = WORKFLOW_UPDATE.read_text(encoding="utf-8")
         sync_yml = WORKFLOW_SYNC.read_text(encoding="utf-8")
+        build_yml = WORKFLOW_BUILD.read_text(encoding="utf-8")
         self.assertIn("latest-release", update_yml)
         self.assertIn("peter-evans/create-pull-request", update_yml)
         self.assertIn("Automated de-telemetry patch failed", update_yml)
         self.assertIn("0001-strip-telemetry.patch", sync_yml)
         self.assertIn("0002-linux-build-compat.patch", sync_yml)
         self.assertIn("gh release create", sync_yml)
+        self.assertIn("./.github/workflows/build-arch-pkg.yml", sync_yml)
+        self.assertIn("repo-add", build_yml)
+        self.assertIn("pacman-repo", build_yml)
+        self.assertIn("attest-build-provenance", build_yml)
 
     def test_export_aur_from_tarball_source_and_download_modes(self) -> None:
         with tempfile.TemporaryDirectory(prefix="t3clean-aur-export-") as tmp:

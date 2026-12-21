@@ -65,7 +65,28 @@ In addition to source patching, build and runtime scripts apply two extra layers
 
 ---
 
-## 2. Arch / CachyOS Installation (AUR Recipe)
+## 2. Arch / CachyOS Installation
+
+### Option 1: Prebuilt GitHub Actions pacman repository (Recommended, no local build, `x86_64`)
+
+Whenever a release update merges into `dev` and syncs to `master`, [`.github/workflows/build-arch-pkg.yml`](.github/workflows/build-arch-pkg.yml) automatically builds `t3-code-no-telemetry` from the `master` `PKGBUILD` inside an `archlinux:base-devel` container, runs the built-in `check()` telemetry scan, attaches a GitHub Build Provenance attestation, and publishes the `.pkg.tar.zst` to both the versioned Release and the rolling `pacman-repo` Release.
+
+Add the repository section to `/etc/pacman.conf` once, then install and upgrade normally via `pacman -Syu` or `paru -Syu`:
+
+```bash
+sudo tee -a /etc/pacman.conf >/dev/null <<'EOF'
+
+[t3-code-no-telemetry-x86_64]
+SigLevel = Never
+Server = https://github.com/LYB926/t3-code-no-telemetry/releases/download/pacman-repo
+EOF
+
+sudo pacman -Syu t3-code-no-telemetry
+```
+
+> Prebuilt packages are unsigned (hence `SigLevel = Never` on this repo section) and include GitHub build provenance attestations. To verify independently, download the `.pkg.tar.zst` from [Releases](https://github.com/LYB926/t3-code-no-telemetry/releases) and run `gh attestation verify t3-code-no-telemetry-*.pkg.tar.zst --repo LYB926/t3-code-no-telemetry`, or build locally from source with Option 2 below.
+
+### Option 2: Build Locally from Source (AUR Recipe, `x86_64` / `aarch64`)
 
 This package is not yet published on `aur.archlinux.org`. You can clone the **`master` branch** directly—it contains only the 6 flat AUR files (`PKGBUILD`, `.SRCINFO`, two `.patch` files, `LICENSE`, and `.gitignore`)—and build with `makepkg`:
 
@@ -184,7 +205,7 @@ Useful optional flags:
 - **`dev` (default branch)**: Full toolchain source, unit tests, GitHub Actions workflows, and the `aur/` directory.
 - **`master` (flat orphan branch)**: Contains only the 6 flat root-level files required by AUR—zero subdirectories, ready for `makepkg` and direct AUR publishing.
 - **Daily release tracking**: [`.github/workflows/update-check.yml`](.github/workflows/update-check.yml) checks `pingdotgg/t3code`'s latest stable GitHub Release daily. When a new version arrives and all patches, full-tree verification, `.SRCINFO`, `namcap`, and unit tests pass, it opens a PR against `dev` for human review; if upstream changes break a patch anchor or introduce a new leak, it opens a deduplicated GitHub Issue so it can be fixed promptly.
-- **Automated sync & recipe releases**: Merging `aur/` updates into `dev` triggers [`.github/workflows/sync-master.yml`](.github/workflows/sync-master.yml), which syncs the 6 flat files to `master` and publishes a lightweight source-recipe GitHub Release (no prebuilt binaries, keeping everything easy to audit and build from upstream source).
+- **Automated sync, recipe & binary releases**: Merging `aur/` updates into `dev` triggers [`.github/workflows/sync-master.yml`](.github/workflows/sync-master.yml), which syncs the 6 flat files to `master`, publishes the frozen source-recipe GitHub Release, and invokes [`.github/workflows/build-arch-pkg.yml`](.github/workflows/build-arch-pkg.yml) to build an attested `x86_64` `.pkg.tar.zst` inside `archlinux:base-devel` for both the versioned Release and the rolling `pacman-repo` Release.
 - **Latest-stable focus**: `t3clean/patcher.py` targets only the current latest stable release instead of accumulating legacy compatibility branches; historical versions remain permanently reproducible via their frozen GitHub Releases.
 
 ### Previewing Upstream Nightlies & Exporting AUR Directories (`export-aur`)

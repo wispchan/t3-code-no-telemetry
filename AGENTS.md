@@ -7,7 +7,7 @@ Stdlib-only Python 3.10+ toolchain (`t3clean.py`, `t3clean/`) that strips teleme
 Load these files only when your task enters their branch:
 
 - **Telemetry rules, patch targets, or upstream breakage**: read `PATCHES.md` for the full file-by-file audit, caller map, and intentionally kept read-only endpoints (rules 7–8).
-- **CI release checks, PR/issue automation, or `master` sync**: read `.github/workflows/update-check.yml` and `.github/workflows/sync-master.yml`.
+- **CI release checks, PR/issue automation, `master` sync, or prebuilt Arch packages**: read `.github/workflows/update-check.yml`, `.github/workflows/sync-master.yml`, and `.github/workflows/build-arch-pkg.yml`.
 - **CLI flags or subcommand usage**: run `./t3clean.py --help` (or `<subcommand> --help`) rather than assuming flags.
 - **User-facing documentation edits**: keep `README.md` (primary, Simplified Chinese) and `README.en.md` (English mirror) aligned in structure, commands, and plain-language tone; place deep technical patch breakdowns in `PATCHES.md`.
 
