@@ -221,7 +221,7 @@ jobs:
               f"```\n"
           )
           payload = json.dumps(
-              {"title": title, "body": body, "assignees": ["LYB926"]}
+              {"title": title, "body": body, "assignees": ["wispchan"]}
           ).encode("utf-8")
           create_req = urllib.request.Request(
               f"https://api.github.com/repos/{repo}/issues",
@@ -242,7 +242,7 @@ jobs:
           base: dev
           branch: update/${{ steps.target.outputs.ref }}
           delete-branch: true
-          assignees: LYB926
+          assignees: wispchan
           commit-message: "chore(aur): update t3-code-no-telemetry to ${{ steps.target.outputs.ref }}"
           title: "Update t3-code-no-telemetry to ${{ steps.target.outputs.ref }}"
           body-path: /tmp/pr-body.md

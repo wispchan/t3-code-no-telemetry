@@ -78,13 +78,13 @@ sudo tee -a /etc/pacman.conf >/dev/null <<'EOF'
 
 [t3-code-no-telemetry-x86_64]
 SigLevel = Never
-Server = https://github.com/LYB926/t3-code-no-telemetry/releases/download/pacman-repo
+Server = https://github.com/wispchan/t3-code-no-telemetry/releases/download/pacman-repo
 EOF
 
 sudo pacman -Syu t3-code-no-telemetry
 ```
 
-> Prebuilt packages are unsigned (hence `SigLevel = Never` on this repo section) and include GitHub build provenance attestations. To verify independently, download the `.pkg.tar.zst` from [Releases](https://github.com/LYB926/t3-code-no-telemetry/releases) and run `gh attestation verify t3-code-no-telemetry-*.pkg.tar.zst --repo LYB926/t3-code-no-telemetry`, or build locally from source with Option 2 below.
+> Prebuilt packages are unsigned (hence `SigLevel = Never` on this repo section) and include GitHub build provenance attestations. To verify independently, download the `.pkg.tar.zst` from [Releases](https://github.com/wispchan/t3-code-no-telemetry/releases) and run `gh attestation verify t3-code-no-telemetry-*.pkg.tar.zst --repo wispchan/t3-code-no-telemetry`, or build locally from source with Option 2 below.
 
 ### Option 2: Build Locally from Source (AUR Recipe, `x86_64` / `aarch64`)
 
@@ -92,7 +92,7 @@ This package is not yet published on `aur.archlinux.org`. You can clone the **`m
 
 ```bash
 # Build inside your home directory (not /tmp, which is tmpfs in RAM and breaks pnpm hardlink cache reuse)
-git clone --branch master --single-branch https://github.com/LYB926/t3-code-no-telemetry.git ~/t3-code-no-telemetry-aur
+git clone --branch master --single-branch https://github.com/wispchan/t3-code-no-telemetry.git ~/t3-code-no-telemetry-aur
 cd ~/t3-code-no-telemetry-aur
 makepkg -si
 ```
@@ -117,7 +117,7 @@ Once installed, launch `t3-code-no-telemetry` from the terminal or **T3 Code (No
   ```bash
   T3CODE_HOME="$HOME/.t3-clean" t3-code-no-telemetry --user-data-dir="$HOME/.config/t3code-no-telemetry"
   ```
-- **Installing an older version**: Download the frozen `t3-code-no-telemetry-v<ver>-aur-recipe.tar.gz` from [Releases](https://github.com/LYB926/t3-code-no-telemetry/releases), extract it, and run `makepkg -si`.
+- **Installing an older version**: Download the frozen `t3-code-no-telemetry-v<ver>-aur-recipe.tar.gz` from [Releases](https://github.com/wispchan/t3-code-no-telemetry/releases), extract it, and run `makepkg -si`.
 
 ---
 
@@ -126,7 +126,7 @@ Once installed, launch `t3-code-no-telemetry` from the terminal or **T3 Code (No
 Clone the default `dev` branch and use `t3clean.py` directly:
 
 ```bash
-git clone https://github.com/LYB926/t3-code-no-telemetry.git
+git clone https://github.com/wispchan/t3-code-no-telemetry.git
 cd t3-code-no-telemetry
 ```
 

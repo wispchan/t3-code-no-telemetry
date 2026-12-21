@@ -78,13 +78,13 @@ sudo tee -a /etc/pacman.conf >/dev/null <<'EOF'
 
 [t3-code-no-telemetry-x86_64]
 SigLevel = Never
-Server = https://github.com/LYB926/t3-code-no-telemetry/releases/download/pacman-repo
+Server = https://github.com/wispchan/t3-code-no-telemetry/releases/download/pacman-repo
 EOF
 
 sudo pacman -Syu t3-code-no-telemetry
 ```
 
-> 预编译包没有 GPG 签名（因此仓库段需要 `SigLevel = Never`），但附带 GitHub 构建溯源证明；如需独立校验，可从 [Releases](https://github.com/LYB926/t3-code-no-telemetry/releases) 下载对应版本的 `.pkg.tar.zst` 并执行 `gh attestation verify t3-code-no-telemetry-*.pkg.tar.zst --repo LYB926/t3-code-no-telemetry`，或使用下方方式二自行本地编译。
+> 预编译包没有 GPG 签名（因此仓库段需要 `SigLevel = Never`），但附带 GitHub 构建溯源证明；如需独立校验，可从 [Releases](https://github.com/wispchan/t3-code-no-telemetry/releases) 下载对应版本的 `.pkg.tar.zst` 并执行 `gh attestation verify t3-code-no-telemetry-*.pkg.tar.zst --repo wispchan/t3-code-no-telemetry`，或使用下方方式二自行本地编译。
 
 ### 方式二：本地从源码编译（AUR 配方，`x86_64` / `aarch64`）
 
@@ -92,7 +92,7 @@ sudo pacman -Syu t3-code-no-telemetry
 
 ```bash
 # 请放在家目录（如 ~/）下构建，不要放在 /tmp（/tmp 为内存盘，既占内存又无法复用磁盘上的 pnpm 缓存）
-git clone --branch master --single-branch https://github.com/LYB926/t3-code-no-telemetry.git ~/t3-code-no-telemetry-aur
+git clone --branch master --single-branch https://github.com/wispchan/t3-code-no-telemetry.git ~/t3-code-no-telemetry-aur
 cd ~/t3-code-no-telemetry-aur
 makepkg -si
 ```
@@ -117,7 +117,7 @@ makepkg -si
   ```bash
   T3CODE_HOME="$HOME/.t3-clean" t3-code-no-telemetry --user-data-dir="$HOME/.config/t3code-no-telemetry"
   ```
-- **安装某个历史版本**：前往本仓库的 [Releases](https://github.com/LYB926/t3-code-no-telemetry/releases) 页面，下载对应版本的 `t3-code-no-telemetry-v<版本>-aur-recipe.tar.gz`，解压后进入目录执行 `makepkg -si` 即可复现该历史版本。
+- **安装某个历史版本**：前往本仓库的 [Releases](https://github.com/wispchan/t3-code-no-telemetry/releases) 页面，下载对应版本的 `t3-code-no-telemetry-v<版本>-aur-recipe.tar.gz`，解压后进入目录执行 `makepkg -si` 即可复现该历史版本。
 
 ---
 
@@ -126,7 +126,7 @@ makepkg -si
 克隆本仓库默认分支（`dev`），直接通过 `t3clean.py` 完成拉取、打补丁、验净与编译：
 
 ```bash
-git clone https://github.com/LYB926/t3-code-no-telemetry.git
+git clone https://github.com/wispchan/t3-code-no-telemetry.git
 cd t3-code-no-telemetry
 ```
 
