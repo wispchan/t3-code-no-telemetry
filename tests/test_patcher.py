@@ -434,7 +434,7 @@ class TestPackageConstants(unittest.TestCase):
         pkgver = pkgver_match.group(1)
         if re.fullmatch(r"\d+\.\d+\.\d+", pkgver):
             self.assertEqual(DEFAULT_REF, f"v{pkgver}")
-        self.assertEqual(DEFAULT_NODE_VERSION, "26.13.1")
+        self.assertEqual(DEFAULT_NODE_VERSION, "26.15.1")
         self.assertEqual(PATCH_MARKER, "// @t3-no-telemetry-patched")
 
 
@@ -545,10 +545,8 @@ class TestPatchSourceTree(unittest.TestCase):
             platform = (root / "apps/web/src/connection/platform.ts").read_text(encoding="utf-8")
             self.assertTrue(platform.startswith(PATCH_MARKER))
             self.assertNotIn("t3code:analytics-device-id", platform)
-            self.assertIn(
-                "const analyticsDevice = { id: Effect.succeed(Option.none<string>()) };",
-                platform,
-            )
+            self.assertIn("enabled: () => false,", platform)
+            self.assertIn("id: Effect.succeed(Option.none<string>()),", platform)
             self.assertIn("export const keepMe = 42;", platform)
 
             remote = (root / "packages/client-runtime/src/authorization/remote.ts").read_text(
@@ -567,6 +565,8 @@ class TestPatchSourceTree(unittest.TestCase):
             self.assertNotIn("OtlpTracer", relay)
             self.assertNotIn("X-Axiom-Dataset", relay)
             self.assertIn("export class RelayClientTracer", relay)
+            self.assertIn("export interface RelayTracingConsent", relay)
+            self.assertIn("export function makeConsent", relay)
             self.assertIn("export function nonInterferingTracer", relay)
             self.assertIn("export function layer", relay)
 

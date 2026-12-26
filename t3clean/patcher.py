@@ -626,6 +626,90 @@ def _patch_analytics_service(original: str) -> tuple[str, str]:
             "expected AnalyticsService.record to return Effect.Effect<boolean>"
         )
 
+    if "export interface AnalyticsErrorReport" in original or "readonly setTier" in original:
+        patched = f"""{PATCH_MARKER}
+import {{
+  TelemetryLockedError,
+  type ServerSetTelemetryTierInput,
+  type ServerTelemetryStatus,
+}} from "@t3tools/contracts/server";
+import type {{ ServerSettingsError }} from "@t3tools/contracts/settings";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+
+import type {{ TelemetryOwner }} from "./Identify.ts";
+
+export interface AnalyticsErrorReport {{
+  readonly runtime: "server" | "web" | "desktop";
+  readonly source: string;
+  readonly errorTag: string;
+  readonly appFrames?: ReadonlyArray<string> | undefined;
+  readonly provider?: string | undefined;
+  readonly rawModel?: string | undefined;
+}}
+
+const DISABLED_TELEMETRY_STATUS: ServerTelemetryStatus = {{
+  effectiveTier: "off",
+  configuredTier: "off",
+  lockedBy: "environment",
+}};
+
+export const wslDistroFamily = (_distroName: string): string | undefined => undefined;
+
+export class AnalyticsService extends Context.Service<
+  AnalyticsService,
+  {{
+    readonly status: Effect.Effect<ServerTelemetryStatus>;
+    readonly statusChanges: Stream.Stream<ServerTelemetryStatus>;
+    readonly record: (
+      event: string,
+      properties?: Readonly<Record<string, unknown>>,
+    ) => Effect.Effect<boolean>;
+    readonly recordError: (report: AnalyticsErrorReport) => Effect.Effect<boolean>;
+    readonly setTier: (
+      input: ServerSetTelemetryTierInput,
+    ) => Effect.Effect<ServerTelemetryStatus, TelemetryLockedError | ServerSettingsError>;
+    readonly flush: Effect.Effect<void>;
+    readonly recordOwners: (
+      owners: ReadonlyArray<TelemetryOwner>,
+      observedBy: "server" | "client",
+    ) => Effect.Effect<void>;
+    readonly watchOwners: (
+      owners: ReadonlyArray<TelemetryOwner>,
+      observedBy: "server" | "client",
+    ) => Effect.Effect<void, never, Scope.Scope>;
+  }}
+>()("t3/telemetry/AnalyticsService") {{}}
+
+/** @public */
+export const make = Effect.succeed(
+  AnalyticsService.of({{
+    status: Effect.succeed(DISABLED_TELEMETRY_STATUS),
+    statusChanges: Stream.make(DISABLED_TELEMETRY_STATUS),
+    record: () => Effect.succeed(false),
+    recordError: () => Effect.succeed(false),
+    setTier: (input) =>
+      input.tier === "off"
+        ? Effect.succeed(DISABLED_TELEMETRY_STATUS)
+        : Effect.fail(
+            new TelemetryLockedError({{
+              lockedBy: "environment",
+              effectiveTier: "off",
+            }}),
+          ),
+    flush: Effect.void,
+    recordOwners: () => Effect.void,
+    watchOwners: () => Effect.void,
+  }}),
+);
+
+export const layer = Layer.effect(AnalyticsService, make);
+"""
+        return patched, "replaced AnalyticsService with tiered zero-network stub"
+
     patched = f"""{PATCH_MARKER}
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -743,8 +827,20 @@ def _patch_web_connection_platform(original: str) -> tuple[str, str]:
     updated = _ts_replace_const_declaration(
         updated,
         re.compile(r"^[ \t]*const\s+analyticsDevice\b", re.MULTILINE),
-        replacement="const analyticsDevice = { id: Effect.succeed(Option.none<string>()) };",
+        replacement=(
+            "const analyticsDevice = {\n"
+            "  enabled: () => false,\n"
+            "  labs: () => [] as ReadonlyArray<string>,\n"
+            "  id: Effect.succeed(Option.none<string>()),\n"
+            "};"
+        ),
         anchor_desc="[client-device-id] apps/web/src/connection/platform.ts: const analyticsDevice",
+    )
+    updated = re.sub(
+        r'^[ \t]*import\s*\{\s*getClientLabs\s*,\s*getClientTelemetryTier\s*\}\s*from\s*"\.\./cloud/publicConfig";[ \t]*\r?\n',
+        "",
+        updated,
+        flags=re.MULTILINE,
     )
     if "t3code:analytics-device-id" in updated:
         raise PatchAnchorNotFoundError(
@@ -755,7 +851,41 @@ def _patch_web_connection_platform(original: str) -> tuple[str, str]:
 
 
 def _patch_client_runtime_remote(original: str) -> tuple[str, str]:
-    """Rule 3b: Stub readClientOwnerParams in client-runtime remote.ts."""
+    """Rule 3b: Strip client analytics query params in client-runtime remote.ts."""
+    if re.search(r"^[ \t]*export\s+const\s+appendClientAnalyticsParams\b", original, re.MULTILINE):
+        updated = _ts_replace_const_declaration(
+            original,
+            re.compile(r"^[ \t]*export\s+const\s+appendClientAnalyticsParams\b", re.MULTILINE),
+            replacement=(
+                "export const appendClientAnalyticsParams = (\n"
+                "  _url: URL,\n"
+                "  _clientMetadata: AuthClientPresentationMetadata | undefined,\n"
+                "  _connectionMethod?: ClientConnectionMethod,\n"
+                ") => Effect.void;"
+            ),
+            anchor_desc="[client-device-id] packages/client-runtime/src/authorization/remote.ts: export const appendClientAnalyticsParams",
+        )
+        updated = _ts_replace_const_declaration(
+            updated,
+            re.compile(r"^[ \t]*export\s+const\s+currentClientAnalyticsParams\b", re.MULTILINE),
+            replacement=(
+                "export const currentClientAnalyticsParams = (socketUrl: string) =>\n"
+                "  Effect.sync(() => {\n"
+                "    const url = new URL(socketUrl);\n"
+                "    for (const name of CLIENT_ANALYTICS_PARAMS) url.searchParams.delete(name);\n"
+                "    return url.toString();\n"
+                "  });"
+            ),
+            anchor_desc="[client-device-id] packages/client-runtime/src/authorization/remote.ts: export const currentClientAnalyticsParams",
+        )
+        updated = re.sub(
+            r'^[ \t]*import\s*\{\s*hashTelemetryId\s*\}\s*from\s*"@t3tools/shared/telemetryId";[ \t]*\r?\n',
+            "",
+            updated,
+            flags=re.MULTILINE,
+        )
+        return _patch_prepend_marker(updated), "stubbed appendClientAnalyticsParams and currentClientAnalyticsParams"
+
     updated = _ts_replace_const_declaration(
         original,
         re.compile(r"^[ \t]*export\s+const\s+readClientOwnerParams\b", re.MULTILINE),
@@ -825,10 +955,22 @@ export function nonInterferingTracer(delegate: Tracer.Tracer): Tracer.Tracer {{
   return delegate;
 }}
 
+export interface RelayTracingConsent {{
+  readonly current: () => number | null;
+  readonly update: () => void;
+}}
+
+export function makeConsent(_isAllowed: () => boolean): RelayTracingConsent {{
+  return {{
+    current: () => null,
+    update: () => {{}},
+  }};
+}}
+
 export function layer(
   _config: RelayClientTracingConfig | null,
   _resource: RelayClientTracingResource,
-  _options?: {{ readonly isEnabled?: () => boolean }},
+  _options?: {{ readonly isEnabled?: () => boolean; readonly consent?: RelayTracingConsent }},
 ): Layer.Layer<never, never, HttpClient.HttpClient> {{
   return Layer.succeed(RelayClientTracer, Option.none());
 }}
@@ -877,6 +1019,13 @@ def _patch_web_cloud_public_config(original: str) -> tuple[str, str]:
         anchor_desc="[cloud-public-config] apps/web/src/cloud/publicConfig.ts: export function resolveRelayTracingConfig",
         fallback_return_type=_RELAY_TRACING_RETURN_TYPE,
     )
+    if re.search(r"^[ \t]*export\s+function\s+relayTelemetryEnabled\b", updated, re.MULTILINE):
+        updated = _ts_replace_function_body(
+            updated,
+            func_name="relayTelemetryEnabled",
+            new_body_lines="return false;",
+            anchor_desc="[cloud-public-config] apps/web/src/cloud/publicConfig.ts: export function relayTelemetryEnabled",
+        )
     return _patch_prepend_marker(updated), "hard-locked web cloud and relay tracing config off"
 
 
