@@ -19,13 +19,16 @@ The build toolchain uses Python 3.10+ standard library only (zero third-party Py
 
 All source modifications are split into two standard `.patch` files that you can inspect line by line:
 
-- **Telemetry & outbound cleanup** ([`aur/0001-strip-telemetry.patch`](aur/0001-strip-telemetry.patch), 9 files):
+- **Telemetry & outbound cleanup** ([`aur/0001-strip-telemetry.patch`](aur/0001-strip-telemetry.patch), 12 files):
   - `apps/server/src/telemetry/AnalyticsService.ts`
   - `apps/server/src/telemetry/Identify.ts`
+  - `packages/shared/src/otelEnvironment.ts`
+  - `apps/web/src/lib/clientErrorReporting.ts`
   - `apps/web/src/connection/platform.ts`
   - `packages/client-runtime/src/authorization/remote.ts`
   - `packages/shared/src/relayTracing.ts`
   - `apps/desktop/src/updates/DesktopUpdatePolicy.ts`
+  - `apps/server/src/policy/managedUpdates.ts`
   - `apps/web/src/cloud/publicConfig.ts`
   - `apps/server/src/cloud/hasCloudPublicConfig.ts`
   - `apps/server/src/cloud/publicConfig.ts`
@@ -37,11 +40,11 @@ All source modifications are split into two standard `.patch` files that you can
 
 | Affected File(s) | Original Behavior | Status | Modification | Rationale |
 |---|---|---|---|---|
-| `apps/server/src/telemetry/AnalyticsService.ts` | Sends usage events to `ingest.t3.codes` using a hardcoded PostHog key | **Stripped** | Removed endpoint URL, API key, and network sender; replaced record/flush calls with empty implementations that ignore all events | Cuts off all server-side product analytics reporting |
+| `apps/server/src/telemetry/AnalyticsService.ts`<br>`packages/shared/src/otelEnvironment.ts`<br>`apps/web/src/lib/clientErrorReporting.ts` | Sends usage events and client error reports to `ingest.t3.codes` and resolves default telemetry tiers | **Stripped** | Removed endpoint URL, event queues, and browser error listeners; hard-locked server and shared telemetry tier resolution to `off` | Cuts off all server-side and client-side analytics and error reporting |
 | `apps/server/src/telemetry/Identify.ts` | Generates and persists a local `anonymous-id` and reads linked account IDs for tracking | **Stripped** | Stopped reading or writing local tracking ID files; identity and owner lookups always return empty | Prevents creating a persistent tracking fingerprint on the machine |
 | `apps/web/src/connection/platform.ts`<br>`packages/client-runtime/src/authorization/remote.ts` | Stores a device ID (`t3code:analytics-device-id`) in browser `localStorage` and attaches it to WebSocket URLs | **Stripped** | Removed frontend device ID storage and cleared owner/device tracking parameters from WebSocket requests | Stops the frontend from generating or transmitting a device fingerprint |
 | `packages/shared/src/relayTracing.ts` | Exports OpenTelemetry trace spans to Axiom (with `X-Axiom-Dataset`) when relay tracing is configured | **Stripped** | Removed trace exporting and kept normal execution pass-through only | Prevents sending diagnostic trace logs to third-party services |
-| `apps/desktop/src/updates/DesktopUpdatePolicy.ts` | Enables desktop auto-update and nightly update checks by default | **Modified** | Locked default update policy to disabled (`mode: "off"`) and turned off nightly update checks | Prevents silent background update checks and avoids bypassing your system package manager |
+| `apps/desktop/src/updates/DesktopUpdatePolicy.ts`<br>`apps/server/src/policy/managedUpdates.ts` | Enables desktop auto-update and headless server/CLI self-update staging by default | **Modified** | Locked both desktop and server/CLI self-update policies to disabled | Prevents silent background update checks and stops headless services or `t3 update` from overwriting this build with official upstream binaries |
 | `apps/web/src/cloud/publicConfig.ts`<br>`apps/server/src/cloud/hasCloudPublicConfig.ts`<br>`apps/server/src/cloud/publicConfig.ts` | Reads Clerk login keys and T3 Connect cloud relay/tracing settings | **Modified** | Locked cloud config flags to disabled and relay tracing config resolvers to empty | Disables cloud account login and relay hooks for local-only use |
 | `apps/server/src/provider/ModelManifest.ts` | Fetches the public model list and capabilities from GitHub | **Kept as-is** | Unchanged | Read-only public metadata so local agents recognize newly released models and context windows |
 | `apps/server/src/usage/UsageService.ts` | Fetches LiteLLM's public model pricing table from GitHub | **Kept as-is** | Unchanged | Read-only public pricing data used only for local token cost estimates; no user data is uploaded |

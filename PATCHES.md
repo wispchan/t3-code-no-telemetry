@@ -3,7 +3,7 @@
 This document provides a complete, file-by-file breakdown of every telemetry, tracking, and default outbound network path audited in upstream [T3 Code](https://github.com/pingdotgg/t3code), explaining what each piece does, how this project handles it, and why.
 
 The actual diffs applied during AUR builds live in two standard patch files that you can inspect line by line:
-- [`aur/0001-strip-telemetry.patch`](aur/0001-strip-telemetry.patch) — removes telemetry, device tracking, auto-updates, and cloud auth hooks (8 files)
+- [`aur/0001-strip-telemetry.patch`](aur/0001-strip-telemetry.patch) — removes telemetry, device tracking, client error reporting, auto-updates, and cloud auth hooks (12 files)
 - [`aur/0002-linux-build-compat.patch`](aur/0002-linux-build-compat.patch) — Linux source-build compatibility fixes (2 files)
 
 The patch generator itself lives in [`t3clean/patcher.py`](t3clean/patcher.py), and the post-build scanner lives in [`t3clean/verifier.py`](t3clean/verifier.py).
@@ -14,11 +14,11 @@ The patch generator itself lives in [`t3clean/patcher.py`](t3clean/patcher.py), 
 
 | # | Area | Target File(s) | Status | Patch File |
 |---|---|---|---|---|
-| 1 | Product analytics (`ingest.t3.codes`) | `apps/server/src/telemetry/AnalyticsService.ts` | Stripped | `0001-strip-telemetry.patch` |
+| 1 | Product analytics & shared tier status (`ingest.t3.codes`) | `apps/server/src/telemetry/AnalyticsService.ts`<br>`packages/shared/src/otelEnvironment.ts`<br>`apps/web/src/lib/clientErrorReporting.ts` | Stripped | `0001-strip-telemetry.patch` |
 | 2 | Server install fingerprint & owner linking | `apps/server/src/telemetry/Identify.ts` | Stripped | `0001-strip-telemetry.patch` |
 | 3 | Web device ID & WebSocket tracking params | `apps/web/src/connection/platform.ts`<br>`packages/client-runtime/src/authorization/remote.ts` | Stripped | `0001-strip-telemetry.patch` |
 | 4 | Relay OTLP tracing (Axiom) | `packages/shared/src/relayTracing.ts` | Stripped | `0001-strip-telemetry.patch` |
-| 5 | Desktop auto-updater | `apps/desktop/src/updates/DesktopUpdatePolicy.ts` | Disabled | `0001-strip-telemetry.patch` |
+| 5 | Desktop & CLI/server auto-updaters | `apps/desktop/src/updates/DesktopUpdatePolicy.ts`<br>`apps/server/src/policy/managedUpdates.ts` | Disabled | `0001-strip-telemetry.patch` |
 | 6 | Clerk auth & T3 Connect cloud hooks | `apps/web/src/cloud/publicConfig.ts`<br>`apps/server/src/cloud/hasCloudPublicConfig.ts`<br>`apps/server/src/cloud/publicConfig.ts` | Disabled | `0001-strip-telemetry.patch` |
 | 7 | Model capability manifest & provider CLI checks | `apps/server/src/provider/ModelManifest.ts` | Kept as-is | — |
 | 8 | Model pricing table (LiteLLM) | `apps/server/src/usage/UsageService.ts` | Kept as-is | — |
@@ -29,19 +29,24 @@ The patch generator itself lives in [`t3clean/patcher.py`](t3clean/patcher.py), 
 
 ## Part 1: Telemetry & Outbound Hooks Removed (`0001-strip-telemetry.patch`)
 
-### 1. Product Analytics Batch Reporting (PostHog -> `ingest.t3.codes`)
+### 1. Product Analytics Batch Reporting, Shared Tier Status & Client Error Reporting (`ingest.t3.codes`)
 
-- **Target file**: `apps/server/src/telemetry/AnalyticsService.ts`
+- **Target files**:
+  - `apps/server/src/telemetry/AnalyticsService.ts`
+  - `packages/shared/src/otelEnvironment.ts`
+  - `apps/web/src/lib/clientErrorReporting.ts`
 - **What upstream does**:
-  - Embeds a hardcoded PostHog API key (`phc_XOWci4oZP4VvLiEyrFqkFjP4CZn55mjYYBMREK5Wd6m`) and ingestion endpoint (`https://ingest.t3.codes`).
-  - Enabled by default outside CI unless explicitly opted out via `T3CODE_TELEMETRY_ENABLED=false`, `DO_NOT_TRACK=1`, or `/etc/t3code/policy.json`.
-  - Uses Effect's built-in `HttpClient` (not a third-party PostHog SDK) to POST batched events to `https://ingest.t3.codes/batch/` every 10 seconds (up to 20 events per batch), with a final flush on exit and up to 30 minutes of retry backoff.
-  - Mounted once at server startup (`apps/server/src/server.ts`) and used as the single reporting exit by all server event callers, including startup heartbeats (`serverRuntimeStartup.ts`), turn/feature usage (`ws.ts`, `FeatureUsage.ts`), provider usage (`ProviderUsageAnalytics.ts`), delegated task and MCP tool metrics (`DelegatedTaskAnalytics.ts`, `McpHttpServer.ts`), ChatGPT auth transfers (`CodexChatGptAuth.ts`), guest sharing (`GuestShareService.ts`), and agent feedback (`FeedbackStore.ts`).
+  - Configures T3's analytics ingestion endpoint (`https://ingest.t3.codes/v2/events`) via `T3CODE_TELEMETRY_HOST`, `T3CODE_TELEMETRY_FLUSH_BATCH_SIZE`, and `T3CODE_TELEMETRY_MAX_BUFFERED_EVENTS`.
+  - Enabled by default at the `"minimal"` tier outside CI unless explicitly opted out via `T3CODE_TELEMETRY_ENABLED=false`, `T3CODE_TELEMETRY_TIER=off`, `DO_NOT_TRACK=1`, or `/etc/t3code/policy.json`.
+  - Uses Effect's built-in `HttpClient` to POST batched events to `https://ingest.t3.codes/v2/events` every 10 seconds (up to 20 events per batch), with a final flush on exit and up to 30 minutes of retry backoff.
+  - Mounted once at server startup (`apps/server/src/server.ts`) and used as the single reporting exit by all server event callers, including startup heartbeats (`serverRuntimeStartup.ts`), turn/feature usage (`ws.ts`, `FeatureUsage.ts`), provider/health usage (`ProviderUsageAnalytics.ts`, `HealthTelemetry.ts`), delegated task and MCP tool metrics (`DelegatedTaskAnalytics.ts`, `McpHttpServer.ts`), defects (`DefectReporter.ts`, `EventLoopMonitor.ts`), ChatGPT auth transfers (`CodexChatGptAuth.ts`), and agent feedback (`FeedbackStore.ts`).
+  - `otelEnvironment.ts` computes the effective telemetry tier and `isRelayTracingEnabled` across server and Electron main-process IPC (`DesktopIpcHandlers.ts`), while `clientErrorReporting.ts` forwards uncaught browser `error` / `unhandledrejection` events via `server.reportClientError`.
 - **How we patch it**:
-  - Replace `AnalyticsService.ts` with a minimal stub that preserves the public `AnalyticsService`, `make`, and `layer` exports while removing the hardcoded key, endpoint URL, HTTP client calls, background flush loop, and exit hook.
-  - `record(...)` immediately returns `false`, while `flush` and `recordOwners(...)` do nothing.
+  - Replace `AnalyticsService.ts` with a minimal stub that preserves the public `AnalyticsService`, `make`, and `layer` exports while hard-locking status to `{ effectiveTier: "off", configuredTier: "off", lockedBy: "environment" }` and removing the endpoint URL, HTTP client calls, background flush loop, and exit hook. `record(...)` and `recordError(...)` immediately return `false`, and `setTier(...)` rejects non-`off` tiers with `TelemetryLockedError`.
+  - In `otelEnvironment.ts`, hard-lock `resolveTelemetryStatus` to `off` (locked by `environment`) and `isRelayTracingEnabled` to `false` (leaving user-configured standard `OTEL_EXPORTER_OTLP_*` collector resolution intact).
+  - Replace `clientErrorReporting.ts` with a no-op stub so no global `error` or `unhandledrejection` listeners or RPC error reports run in the renderer.
 - **Result**:
-  - Every analytics caller across the server is silenced in one place without touching application logic. Returning `false` from `record` lets callers such as `FeedbackStore` cleanly recognize that nothing was sent, and no background timer is spawned.
+  - Every analytics and error-reporting caller across server, Electron main process (including Windows builds without shell wrappers), and web renderer is silenced in source code with zero background timers.
 
 ---
 
@@ -93,18 +98,21 @@ The patch generator itself lives in [`t3clean/patcher.py`](t3clean/patcher.py), 
 
 ---
 
-### 5. Desktop Auto-Updater (`electron-updater`)
+### 5. Desktop & CLI/Server Auto-Updaters
 
-- **Target file**: `apps/desktop/src/updates/DesktopUpdatePolicy.ts`
+- **Target files**:
+  - `apps/desktop/src/updates/DesktopUpdatePolicy.ts`
+  - `apps/server/src/policy/managedUpdates.ts`
 - **What upstream does**:
-  - When no enterprise policy is configured, `unmanagedUpdatePolicy` defaults to `{ mode: "auto", feedUrl: undefined, allowNightly: true, message: null }`.
-  - When an update repository or `app-update.yml` is present, `DesktopUpdates.ts` checks GitHub Releases 15 seconds after launch and every 4 hours thereafter.
+  - On desktop, when no enterprise policy is configured, `unmanagedUpdatePolicy` defaults to `{ mode: "auto", feedUrl: undefined, allowNightly: true, message: null }`, checking GitHub Releases 15 seconds after launch and hourly thereafter when an update feed or `app-update.yml` is present.
+  - On headless CLI / boot-service servers (`ServerSelfUpdate` in `apps/server/src/cloud/selfUpdate.ts` and `t3 update` in `apps/server/src/cli/update.ts`), `managedUpdateRefusal` returns `undefined` when no `/etc/t3code/policy.json` is installed—allowing always-on services to poll `api.github.com/repos/pingdotgg/t3code/releases` hourly and stage official (unpatched, telemetrized) runtimes into `~/.t3/runtime/versions/`.
 - **How we patch it**:
   - Change `unmanagedUpdatePolicy` to `{ mode: "off", feedUrl: undefined, allowNightly: false, message: null }`.
+  - In `managedUpdates.ts`, make `managedUpdateRefusal` return a refusal message by default (while preserving enterprise policy refusal messages when configured), disabling both hourly background runtime staging and accidental `t3 update` overwrites.
   - Clear `T3CODE_DESKTOP_UPDATE_REPOSITORY` and `GITHUB_REPOSITORY` during build, and verify `app-update.yml` is not present in the final artifact.
   - *(When building directly via `t3clean.py build`, you can opt back in with `--keep-updater`.)*
 - **Result**:
-  - The desktop app performs no background update polling against GitHub Releases and leaves upgrades strictly to your package manager (`pacman` / `makepkg`).
+  - Neither the desktop app nor a long-running headless CLI service polls GitHub Releases or overwrites your de-telemetrized runtime with official upstream binaries; upgrades stay strictly under your package manager or installer.
 
 ---
 
@@ -183,6 +191,8 @@ These two tiny patches do not change app features; they fix Linux source-build i
    - `phc_XOWci4oZP4VvLiEyrFqkFjP4CZn55mjYYBMREK5Wd6m`
    - `X-Axiom-Dataset`
    - `T3CODE_POSTHOG_KEY` / `T3CODE_POSTHOG_HOST` / `T3CODE_TELEMETRY_KEY` / `T3CODE_TELEMETRY_HOST`
+   - `T3CODE_TELEMETRY_FLUSH_BATCH_SIZE` / `T3CODE_TELEMETRY_MAX_BUFFERED_EVENTS`
+   - `Failed to read telemetry install ID`
    - `t3code:analytics-device-id`
    - `pk_live_...` / `pk_test_...` (Clerk publishable keys)
    - `app-update.yml`

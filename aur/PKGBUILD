@@ -3,7 +3,7 @@
 
 pkgname=t3-code-no-telemetry
 pkgver=0.1.18
-pkgrel=1
+pkgrel=2
 pkgdesc='T3 Code desktop application built from source with telemetry, device tracking, and cloud auth stripped'
 arch=('x86_64' 'aarch64')
 url='https://github.com/pingdotgg/t3code'
@@ -72,7 +72,7 @@ source=(
 )
 sha256sums=(
   '45d356f07dbad7db6ab1e25adcba296fa3895f819643e7ef7a8f619396209a90'
-  '3df3daabcf40585beb0830b479562722af4989acf77b44097978922385aaa2dd'
+  '5ebd2e651dd6702b7ae728f3b6b69daf03249a6ab16c0348443b6f7ed6550bf8'
   'a2d1a5309416f7bcc30bcded817fa8c3ceafd4433e04b46951d92930cd5cee43'
 )
 
@@ -301,6 +301,9 @@ literals = (
     ("posthog-host-env", b"T3CODE_POSTHOG_HOST"),
     ("telemetry-key-env", b"T3CODE_TELEMETRY_KEY"),
     ("telemetry-host-env", b"T3CODE_TELEMETRY_HOST"),
+    ("telemetry-flush-batch-env", b"T3CODE_TELEMETRY_FLUSH_BATCH_SIZE"),
+    ("telemetry-max-buffer-env", b"T3CODE_TELEMETRY_MAX_BUFFERED_EVENTS"),
+    ("telemetry-install-id-err", b"Failed to read telemetry install ID"),
     ("analytics-device-id", b"t3code:analytics-device-id"),
 )
 clerk_re = re.compile(rb"pk_(?:live|test)_[A-Za-z0-9_-]{12,}")

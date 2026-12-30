@@ -815,6 +815,68 @@ export const getServerOwners = Effect.succeed([] as ReadonlyArray<TelemetryOwner
     return patched, "replaced Identify.ts with zero-I/O stub"
 
 
+def _patch_otel_environment(original: str) -> tuple[str, str]:
+    """Rule 1b: Hard-lock shared OTel telemetry tier & relay tracing flag to off."""
+    updated = _ts_replace_function_body(
+        original,
+        func_name="resolveTelemetryStatus",
+        new_body_lines=(
+            "void input;\n"
+            "return {\n"
+            '  effectiveTier: "off",\n'
+            '  configuredTier: "off",\n'
+            '  lockedBy: "environment",\n'
+            "};"
+        ),
+        anchor_desc="[otel-environment] packages/shared/src/otelEnvironment.ts: export function resolveTelemetryStatus",
+    )
+    updated = _ts_replace_const_declaration(
+        updated,
+        re.compile(r"^[ \t]*export\s+const\s+isRelayTracingEnabled\b", re.MULTILINE),
+        replacement=(
+            "export const isRelayTracingEnabled = (\n"
+            "  _env: Readonly<Record<string, string | undefined>>,\n"
+            '  _telemetry?: Omit<Parameters<typeof resolveTelemetryStatus>[0], "env">,\n'
+            "): boolean => false;"
+        ),
+        anchor_desc="[otel-environment] packages/shared/src/otelEnvironment.ts: export const isRelayTracingEnabled",
+    )
+    return _patch_prepend_marker(updated), "hard-locked resolveTelemetryStatus and isRelayTracingEnabled off"
+
+
+def _patch_client_error_reporting(original: str) -> tuple[str, str]:
+    """Rule 1c: Replace web clientErrorReporting.ts with a no-op stub."""
+    required_anchors = (
+        "export function describeClientError",
+        "export function reportClientError",
+        "export function startClientErrorReporting",
+    )
+    for anchor in required_anchors:
+        if anchor not in original:
+            raise PatchAnchorNotFoundError(
+                f"[client-error-reporting] apps/web/src/lib/clientErrorReporting.ts: "
+                f"missing anchor {anchor!r}"
+            )
+
+    patched = f"""{PATCH_MARKER}
+import type {{ ClientErrorSource }} from "@t3tools/contracts/server";
+import {{ extractAppStackFrames, scrubErrorTag }} from "@t3tools/shared/telemetryScrub";
+
+export function describeClientError(error: unknown) {{
+  if (error === null || error === undefined) return undefined;
+  return {{
+    errorTag: scrubErrorTag(error instanceof Error ? error.name : typeof error),
+    appFrames: extractAppStackFrames(error),
+  }};
+}}
+
+export function reportClientError(_source: ClientErrorSource, _error: unknown): void {{}}
+
+export function startClientErrorReporting(): void {{}}
+"""
+    return patched, "replaced clientErrorReporting.ts with no-op stub"
+
+
 def _patch_web_connection_platform(original: str) -> tuple[str, str]:
     """Rule 3a: Strip browser analytics device ID persistence from platform.ts."""
     updated = _ts_replace_const_declaration(
@@ -995,6 +1057,31 @@ def _patch_desktop_update_policy(original: str) -> tuple[str, str]:
     return _patch_prepend_marker(updated), "disabled unmanaged desktop auto-updates"
 
 
+def _patch_server_managed_updates(original: str) -> tuple[str, str]:
+    """Rule 5b: Refuse background and CLI server self-updates by default."""
+    if "export function managedUpdateMirror" not in original:
+        raise PatchAnchorNotFoundError(
+            "[server-managed-updates] apps/server/src/policy/managedUpdates.ts: "
+            "missing anchor 'export function managedUpdateMirror'"
+        )
+    updated = _ts_replace_function_body(
+        original,
+        func_name="managedUpdateRefusal",
+        new_body_lines=(
+            "const updates = document?.limits?.updates;\n"
+            "if (document !== undefined && updates !== undefined) {\n"
+            '  if (updates.mode === "off") return managedUpdatesMessage(document.organization);\n'
+            '  if (updates.allowNightly === false && targetChannel !== undefined && targetChannel !== "stable") {\n'
+            "    return managedNightlyDeniedMessage(document.organization);\n"
+            "  }\n"
+            "}\n"
+            'return "Self-updates are disabled in this de-telemetrized build; update through your package manager or release installer.";'
+        ),
+        anchor_desc="[server-managed-updates] apps/server/src/policy/managedUpdates.ts: export function managedUpdateRefusal",
+    )
+    return _patch_prepend_marker(updated), "disabled unmanaged server and CLI self-updates"
+
+
 _RELAY_TRACING_RETURN_TYPE = (
     "{\n"
     "  readonly tracesUrl: string;\n"
@@ -1070,6 +1157,16 @@ def _build_patch_plan(opts: PatchOptions) -> list[_PatchPlanEntry]:
             _patch_telemetry_identify,
         ),
         (
+            "otel-environment",
+            "packages/shared/src/otelEnvironment.ts",
+            _patch_otel_environment,
+        ),
+        (
+            "client-error-reporting",
+            "apps/web/src/lib/clientErrorReporting.ts",
+            _patch_client_error_reporting,
+        ),
+        (
             "client-device-id",
             "apps/web/src/connection/platform.ts",
             _patch_web_connection_platform,
@@ -1097,12 +1194,19 @@ def _build_patch_plan(opts: PatchOptions) -> list[_PatchPlanEntry]:
     ]
 
     if not opts.keep_updater:
-        plan.append(
-            (
-                "desktop-update-policy",
-                "apps/desktop/src/updates/DesktopUpdatePolicy.ts",
-                _patch_desktop_update_policy,
-            )
+        plan.extend(
+            [
+                (
+                    "desktop-update-policy",
+                    "apps/desktop/src/updates/DesktopUpdatePolicy.ts",
+                    _patch_desktop_update_policy,
+                ),
+                (
+                    "server-managed-updates",
+                    "apps/server/src/policy/managedUpdates.ts",
+                    _patch_server_managed_updates,
+                ),
+            ]
         )
 
     if not opts.keep_cloud:

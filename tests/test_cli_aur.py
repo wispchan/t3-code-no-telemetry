@@ -163,6 +163,30 @@ def _write_mock_upstream_tree(root: Path, *, vp_version: str | None = "1.8.0") -
             '  message: null,\n'
             '};\n'
         ),
+        "apps/server/src/policy/managedUpdates.ts": (
+            'export function managedUpdateMirror(document: unknown) {\n'
+            '  return document ? undefined : undefined;\n'
+            '}\n'
+            'export function managedUpdateRefusal(\n'
+            '  document: { limits?: { updates?: { mode?: string; allowNightly?: boolean } }; organization: string } | undefined,\n'
+            '  targetChannel?: string,\n'
+            '): string | undefined {\n'
+            '  void document; void targetChannel;\n'
+            '  return undefined;\n'
+            '}\n'
+        ),
+        "packages/shared/src/otelEnvironment.ts": (
+            'export function resolveTelemetryStatus(input: { readonly env: Record<string, string | undefined> }) {\n'
+            '  void input;\n'
+            '  return { effectiveTier: "minimal" as const, configuredTier: "minimal" as const };\n'
+            '}\n'
+            'export const isRelayTracingEnabled = (env: Record<string, string | undefined>) => Boolean(env);\n'
+        ),
+        "apps/web/src/lib/clientErrorReporting.ts": (
+            'export function describeClientError(error: unknown) { return error ? { errorTag: "Err", appFrames: [] } : undefined; }\n'
+            'export function reportClientError(source: string, error: unknown): void { void source; void error; }\n'
+            'export function startClientErrorReporting(): void { window.addEventListener("error", () => {}); }\n'
+        ),
         "apps/web/src/cloud/publicConfig.ts": (
             'export function resolveRelayTracingConfig() {\n'
             '  return { tracesUrl: "https://example.invalid", tracesDataset: "ds", tracesToken: "tok" };\n'

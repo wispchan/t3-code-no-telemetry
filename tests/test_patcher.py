@@ -113,6 +113,15 @@ export interface TelemetryOwner {
   readonly ownerId: string;
 }
 
+class TelemetryIdentityReadError extends Schema.TaggedError<TelemetryIdentityReadError>()(
+  "TelemetryIdentityReadError",
+  { filePath: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `Failed to read telemetry install ID at '${this.filePath}'.`;
+  }
+}
+
 export class TelemetryAnonymousIdGenerationError extends Schema.TaggedError<TelemetryAnonymousIdGenerationError>()(
   "TelemetryAnonymousIdGenerationError",
   {
@@ -140,9 +149,82 @@ export class TelemetryAnonymousIdPersistenceError extends Schema.TaggedError<Tel
 const dummy = ServerConfig.ServerConfig;
 const dummy2 = ServerSecretStore.ServerSecretStore;
 const p = "anonymousIdPath";
+void TelemetryIdentityReadError;
 
 export const getTelemetryIdentity = Effect.succeed({ distinctId: "abc", installId: "abc" });
 export const getServerOwners = Effect.succeed([] as ReadonlyArray<TelemetryOwner>);
+"""
+
+SAMPLE_OTEL_ENVIRONMENT_TS = """\
+import type { ServerTelemetryStatus } from "@t3tools/contracts/server";
+import { DEFAULT_TELEMETRY_TIER, type TelemetryTier } from "@t3tools/contracts/settings";
+
+export function resolveTelemetryStatus(input: {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly configuredTier?: TelemetryTier | undefined;
+  readonly deniedByPolicy?: string | undefined;
+}): ServerTelemetryStatus {
+  const configuredTier = input.configuredTier ?? DEFAULT_TELEMETRY_TIER;
+  return { effectiveTier: configuredTier, configuredTier };
+}
+
+export const isRelayTracingEnabled = (
+  env: Readonly<Record<string, string | undefined>>,
+  telemetry?: Omit<Parameters<typeof resolveTelemetryStatus>[0], "env">,
+) => resolveTelemetryStatus({ env, ...telemetry }).effectiveTier !== "off";
+
+export const keepOtelHelper = true;
+"""
+
+SAMPLE_CLIENT_ERROR_REPORTING_TS = """\
+import type { ClientErrorSource } from "@t3tools/contracts/server";
+import { extractAppStackFrames, scrubErrorTag } from "@t3tools/shared/telemetryScrub";
+
+export function describeClientError(error: unknown) {
+  if (error === null || error === undefined) return undefined;
+  return {
+    errorTag: scrubErrorTag(error instanceof Error ? error.name : typeof error),
+    appFrames: extractAppStackFrames(error),
+  };
+}
+
+export function reportClientError(source: ClientErrorSource, error: unknown): void {
+  void source;
+  void describeClientError(error);
+}
+
+export function startClientErrorReporting(): void {
+  window.addEventListener("error", (event) => reportClientError("window.error", event.error));
+}
+"""
+
+SAMPLE_MANAGED_UPDATES_TS = """\
+import {
+  managedNightlyDeniedMessage,
+  managedUpdatesMessage,
+  type ManagedPolicyDocument,
+} from "@t3tools/contracts/managedPolicy";
+import type { CliReleaseChannel } from "@t3tools/shared/cliRelease";
+
+export function managedUpdateMirror(document: ManagedPolicyDocument | undefined) {
+  const feedUrl = document?.limits?.updates?.feedUrl;
+  return feedUrl === undefined || document === undefined
+    ? undefined
+    : { organization: document.organization, feedUrl };
+}
+
+export function managedUpdateRefusal(
+  document: ManagedPolicyDocument | undefined,
+  targetChannel?: CliReleaseChannel,
+): string | undefined {
+  const updates = document?.limits?.updates;
+  if (document === undefined || updates === undefined) return undefined;
+  if (updates.mode === "off") return managedUpdatesMessage(document.organization);
+  if (updates.allowNightly === false && targetChannel !== undefined && targetChannel !== "stable") {
+    return managedNightlyDeniedMessage(document.organization);
+  }
+  return undefined;
+}
 """
 
 SAMPLE_IDENTIFY_V0111 = """\
@@ -402,11 +484,14 @@ def _write_mock_tree(root: Path, *, legacy_v0111: bool = False) -> None:
         "apps/server/src/telemetry/Identify.ts": (
             SAMPLE_IDENTIFY_V0111 if legacy_v0111 else SAMPLE_IDENTIFY_V0112
         ),
+        "packages/shared/src/otelEnvironment.ts": SAMPLE_OTEL_ENVIRONMENT_TS,
+        "apps/web/src/lib/clientErrorReporting.ts": SAMPLE_CLIENT_ERROR_REPORTING_TS,
         "apps/web/src/connection/platform.ts": SAMPLE_PLATFORM_TS,
         "packages/client-runtime/src/authorization/remote.ts": SAMPLE_REMOTE_TS,
         "packages/shared/src/relayTracing.ts": SAMPLE_RELAY_TRACING_TS,
         "apps/web/src/index.css": SAMPLE_WEB_INDEX_CSS,
         "apps/desktop/src/updates/DesktopUpdatePolicy.ts": SAMPLE_DESKTOP_UPDATE_POLICY_TS,
+        "apps/server/src/policy/managedUpdates.ts": SAMPLE_MANAGED_UPDATES_TS,
         "apps/web/src/cloud/publicConfig.ts": SAMPLE_WEB_PUBLIC_CONFIG_TS,
         "apps/server/src/cloud/hasCloudPublicConfig.ts": SAMPLE_SERVER_HAS_CLOUD_PUBLIC_CONFIG_TS,
         "apps/server/src/cloud/publicConfig.ts": SAMPLE_SERVER_PUBLIC_CONFIG_TS,
@@ -515,7 +600,7 @@ class TestPatchSourceTree(unittest.TestCase):
             self.assertFalse(pre_report.ok)
 
             results = patch_source_tree(root)
-            self.assertEqual(len(results), 11)
+            self.assertEqual(len(results), 14)
             self.assertTrue(all(isinstance(r, FilePatchResult) for r in results))
             self.assertTrue(all(r.changed and not r.already_patched for r in results))
 
@@ -587,13 +672,35 @@ class TestPatchSourceTree(unittest.TestCase):
             self.assertNotIn('const GLIBC_BUILD_CEILING = "2.39";', linux_glibc)
             self.assertIn("export const keepGlibcHelper", linux_glibc)
 
-            # Desktop update policy disabled
+            # Desktop & server self-update policies disabled
             updater = (root / "apps/desktop/src/updates/DesktopUpdatePolicy.ts").read_text(
                 encoding="utf-8"
             )
             self.assertIn('mode: "off"', updater)
             self.assertIn("allowNightly: false", updater)
             self.assertIn("export const preserved = 1;", updater)
+
+            managed_updates = (root / "apps/server/src/policy/managedUpdates.ts").read_text(
+                encoding="utf-8"
+            )
+            self.assertTrue(managed_updates.startswith(PATCH_MARKER))
+            self.assertIn("Self-updates are disabled in this de-telemetrized build", managed_updates)
+            self.assertIn("export function managedUpdateMirror", managed_updates)
+
+            # Shared OTel telemetry status & web error reporting disabled
+            otel_env = (root / "packages/shared/src/otelEnvironment.ts").read_text(encoding="utf-8")
+            self.assertTrue(otel_env.startswith(PATCH_MARKER))
+            self.assertIn('effectiveTier: "off"', otel_env)
+            self.assertIn("): boolean => false;", otel_env)
+            self.assertIn("export const keepOtelHelper = true;", otel_env)
+
+            client_err = (root / "apps/web/src/lib/clientErrorReporting.ts").read_text(
+                encoding="utf-8"
+            )
+            self.assertTrue(client_err.startswith(PATCH_MARKER))
+            self.assertNotIn("addEventListener", client_err)
+            self.assertIn("export function describeClientError", client_err)
+            self.assertIn("export function startClientErrorReporting(): void {}", client_err)
 
             # Cloud/Clerk hard-locked
             web_cloud = (root / "apps/web/src/cloud/publicConfig.ts").read_text(encoding="utf-8")
@@ -633,7 +740,7 @@ class TestPatchSourceTree(unittest.TestCase):
 
             # Second patch run must be strictly idempotent.
             second_results = patch_source_tree(root)
-            self.assertEqual(len(second_results), 11)
+            self.assertEqual(len(second_results), 14)
             self.assertTrue(all((not r.changed) and r.already_patched for r in second_results))
 
     def test_legacy_v0111_signatures_fail_fast(self) -> None:
@@ -698,10 +805,14 @@ class TestPatchSourceTree(unittest.TestCase):
                 root,
                 PatchOptions(keep_updater=True, keep_cloud=True),
             )
-            self.assertEqual(len(results), 7)
+            self.assertEqual(len(results), 9)
             self.assertEqual(
                 (root / "apps/desktop/src/updates/DesktopUpdatePolicy.ts").read_text(encoding="utf-8"),
                 SAMPLE_DESKTOP_UPDATE_POLICY_TS,
+            )
+            self.assertEqual(
+                (root / "apps/server/src/policy/managedUpdates.ts").read_text(encoding="utf-8"),
+                SAMPLE_MANAGED_UPDATES_TS,
             )
             self.assertEqual(
                 (root / "apps/web/src/cloud/publicConfig.ts").read_text(encoding="utf-8"),
@@ -722,7 +833,7 @@ class TestPatchSourceTree(unittest.TestCase):
             _write_mock_tree(root, legacy_v0111=False)
 
             results = patch_source_tree(root, PatchOptions(dry_run=True))
-            self.assertEqual(len(results), 11)
+            self.assertEqual(len(results), 14)
             self.assertTrue(all(r.changed and not r.already_patched for r in results))
             self.assertTrue(all(r.summary.startswith("dry-run:") for r in results))
             self.assertEqual(
